@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Line Time</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{
+  --bg:#F4F6F8; --card:#FFFFFF; --ink:#17212F; --mute:#6B7686; --field:#EEF1F5; --line:#DDE2E9;
+  --green:#20A35A; --yellow:#C99A0E; --red:#DC4545; --grey:#A0A8B2; --blue:#1769AA;
+  box-sizing:border-box; padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#10161F; --card:#19222F; --ink:#E8EDF3; --mute:#98A3B3; --field:#222D3C; --line:#2B3748;
+    --green:#3CC47A; --yellow:#E5B323; --red:#EF6A6A; --blue:#5AA9E6; color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#10161F; --card:#19222F; --ink:#E8EDF3; --mute:#98A3B3; --field:#222D3C; --line:#2B3748;
+  --green:#3CC47A; --yellow:#E5B323; --red:#EF6A6A; --blue:#5AA9E6; color-scheme:dark;
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:640px;margin:0 auto;padding:16px 12px 40px}
+header{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:14px}
+h1{margin:0;font-size:26px;letter-spacing:-.01em}
+header p{margin:2px 0 0;color:var(--mute);font-size:13px}
+.clock{font-size:22px;font-weight:600}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0 0 14px;color:var(--mute);font-size:12.5px}
+.legend span::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;background:var(--c)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
+.row{display:flex;align-items:center;gap:8px}
+.num{font-size:20px;font-weight:700;width:30px}
+input{font:inherit;color:var(--ink);background:var(--field);border:1px solid transparent;border-radius:7px;padding:8px 10px;width:100%;min-width:0}
+input:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+input.bad{border-color:var(--red)}
+.status{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;white-space:nowrap;color:var(--c,var(--grey))}
+.status i{width:10px;height:10px;border-radius:50%;background:var(--c,var(--grey))}
+.bar{position:relative;height:8px;border-radius:4px;background:var(--field);margin:12px 0 6px;overflow:hidden}
+.bar b{position:absolute;inset:0 auto 0 0;width:0;background:var(--c,var(--grey));transition:width .3s}
+.ticks{position:relative;height:0}
+.ticks s{position:absolute;top:-14px;width:2px;height:8px;background:var(--card)}
+.res{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:13.5px;color:var(--blue);font-weight:600}
+.res small{flex-basis:100%;color:var(--mute);font-weight:400;font-size:12px}
+.fields{flex:1;display:flex;gap:8px}
+.sync{font-size:12px;color:var(--mute)}
+button{font:inherit;background:none;border:0;color:var(--mute);text-decoration:underline;cursor:pointer;padding:8px 0}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>Line Time</h1><p>Production monitor, lines 2–10</p></div>
+    <div style="text-align:right"><div class="clock" id="clock">--:--</div><div class="sync" id="sync">Connecting…</div></div>
+  </header>
+  <p class="legend">
+    <span style="--c:var(--green)">Running, under 128</span>
+    <span style="--c:var(--yellow)">Past 128</span>
+    <span style="--c:var(--red)">Past 256, ending</span>
+    <span style="--c:var(--blue)">Complete at 384</span>
+  </p>
+  <div id="lines"></div>
+  <button id="clear">Clear all lines</button>
+</main>
+<script>
+var LINES=[2,3,4,5,6,7,8,9,10], TOTAL=384, S1=128, S2=256, STD=TOTAL/20, KEY='line_time_data';
+var els={}, saved={};
+try{saved=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){saved={}}
+var timers={}, pending={}, lastEdit={}, API='/api/lines';
+function setSync(t){document.getElementById('sync').textContent=t}
+function local(){
+  var d={};
+  LINES.forEach(function(n){d[n]={start:els[n].start.value,cases:els[n].cases.value}});
+  try{localStorage.setItem(KEY,JSON.stringify(d))}catch(e){}
+}
+function save(n){
+  local();
+  clearTimeout(timers[n]);pending[n]=true;lastEdit[n]=Date.now();setSync('Saving…');
+  timers[n]=setTimeout(function(){
+    fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({line:n,start:els[n].start.value,cases:els[n].cases.value})})
+      .then(function(r){if(!r.ok)throw 0;pending[n]=false;lastEdit[n]=Date.now();setSync('Saved and synced')})
+      .catch(function(){pending[n]=false;setSync('Save failed. Edit again to retry.')});
+  },500);
+}
+function saveAll(){LINES.forEach(save)}
+function pull(){
+  fetch(API,{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(data){
+    LINES.forEach(function(n){
+      var v=data[n],o=els[n];
+      if(!v||pending[n]||Date.now()-(lastEdit[n]||0)<6000)return;
+      if(document.activeElement!==o.start)o.start.value=String(v.start||'');
+      if(document.activeElement!==o.cases)o.cases.value=String(v.cases||'');
+    });
+    local();update();
+    if(!LINES.some(function(n){return pending[n]}))setSync('Synced '+fmt(new Date()));
+  }).catch(function(){setSync('Cannot reach server. Saved on this device.')});
+}
+function initDb(){pull();setInterval(pull,5000)}
+function build(){
+  var host=document.getElementById('lines');
+  LINES.forEach(function(n){
+    var s=saved[n]||{};
+    var c=document.createElement('div');c.className='card';
+    c.innerHTML='<div class="row"><span class="num">'+n+'</span><div class="fields">'+
+      '<input class="st" inputmode="numeric" autocomplete="off" placeholder="Start HH:MM" aria-label="Line '+n+' start time">'+
+      '<input class="cs" inputmode="numeric" autocomplete="off" placeholder="Case no." aria-label="Line '+n+' case number"></div>'+
+      '<span class="status"><i></i><span class="stt">Waiting</span></span></div>'+
+      '<div class="bar"><b></b></div>'+
+      '<div class="ticks"><s style="left:33.33%"></s><s style="left:66.66%"></s></div>'+
+      '<div class="res"><span class="h">Half: --</span><span class="e">End: --</span><small class="p"></small></div>';
+    host.appendChild(c);
+    var o={card:c,start:c.querySelector('.st'),cases:c.querySelector('.cs'),stt:c.querySelector('.stt'),
+      b:c.querySelector('.bar b'),h:c.querySelector('.h'),e:c.querySelector('.e'),p:c.querySelector('.p')};
+    o.start.value=s.start||'';o.cases.value=s.cases||'';
+    [o.start,o.cases].forEach(function(i){i.addEventListener('input',function(){save(n);update()})});
+    els[n]=o;
+  });
+}
+function parseStart(v,now){
+  v=v.trim();if(!v)return null;
+  var h,m;
+  if(v.indexOf(':')>-1){var p=v.split(':');if(p.length!==2||!/^\d{1,2}$/.test(p[0])||!/^\d{2}$/.test(p[1]))return NaN;h=+p[0];m=+p[1]}
+  else{if(!/^\d{3,4}$/.test(v))return NaN;h=+v.slice(0,-2);m=+v.slice(-2)}
+  if(h>23||m>59)return NaN;
+  var d=new Date(now);d.setHours(h,m,0,0);
+  if(d>now)d.setDate(d.getDate()-1);
+  return d;
+}
+function fmt(d){return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
+function set(o,color,text,pct){
+  o.card.style.setProperty('--c',color);
+  o.stt.parentNode.style.setProperty('--c',color);
+  o.b.style.setProperty('--c',color);
+  o.stt.textContent=text;o.b.style.width=Math.max(0,Math.min(100,pct))+'%';
+}
+function update(){
+  var now=new Date();
+  document.getElementById('clock').textContent=fmt(now);
+  LINES.forEach(function(n){
+    var o=els[n],st=parseStart(o.start.value,now),ct=o.cases.value.trim(),cases=null;
+    o.start.classList.toggle('bad',Number.isNaN(st));
+    var cBad=ct!==''&&!/^\d+$/.test(ct);
+    o.cases.classList.toggle('bad',cBad);
+    o.p.textContent='';
+    if(Number.isNaN(st)){set(o,'var(--grey)','Check time',0);o.h.textContent='Enter time as HH:MM';o.e.textContent='';return}
+    if(cBad){set(o,'var(--grey)','Check case',0);o.h.textContent='Enter a whole case number';o.e.textContent='';return}
+    if(ct!=='')cases=+ct;
+    if(st===null&&cases===null){set(o,'var(--grey)','Waiting',0);o.h.textContent='Half: --';o.e.textContent='End: --';return}
+    if(cases!==null){
+      var pct=cases/TOTAL*100;
+      if(cases>=TOTAL){set(o,'var(--blue)','Complete',100);o.h.textContent='Half: reached';o.e.textContent='End: reached';return}
+      if(cases>=S2)set(o,'var(--red)','Ending',pct);
+      else if(cases>=S1)set(o,'var(--yellow)','Past 128',pct);
+      else set(o,'var(--green)','Running',pct);
+      var rate=STD,src='standard pace '+STD.toFixed(1)+'/h';
+      if(st){
+        var hrs=(now-st)/36e5;
+        if(hrs>=0.25&&cases>0){rate=cases/hrs;src='actual pace '+rate.toFixed(1)+'/h since '+fmt(st)}
+      }
+      var hr=S2-cases;
+      o.h.textContent='Half: '+(hr<=0?'reached':fmt(new Date(now.getTime()+hr/rate*36e5)));
+      o.e.textContent='End: '+fmt(new Date(now.getTime()+(TOTAL-cases)/rate*36e5));
+      o.p.textContent='Based on '+src;
+      return;
+    }
+    var half=new Date(st.getTime()+10*36e5),end=new Date(st.getTime()+20*36e5);
+    var done=(now-st)/36e5*STD;
+    if(now>=end)set(o,'var(--blue)','Complete',100);
+    else if(now>=half)set(o,'var(--red)','Ending',done/TOTAL*100);
+    else if(done>=S1)set(o,'var(--yellow)','Past 128',done/TOTAL*100);
+    else set(o,'var(--green)','Running',done/TOTAL*100);
+    o.h.textContent='Half: '+fmt(half);o.e.textContent='End: '+fmt(end);
+    o.p.textContent='Estimated from start time at standard pace';
+  });
+}
+document.getElementById('clear').addEventListener('click',function(){
+  if(this.dataset.sure!=='1'){this.dataset.sure='1';this.textContent='Tap again to clear all lines';
+    var b=this;setTimeout(function(){b.dataset.sure='0';b.textContent='Clear all lines'},4000);return}
+  LINES.forEach(function(n){els[n].start.value='';els[n].cases.value=''});
+  this.dataset.sure='0';this.textContent='Clear all lines';saveAll();update();
+});
+build();update();initDb();setInterval(update,30000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)update()});
+</script>
+</body>
+</html>
